@@ -11,10 +11,14 @@ from ..core.models import SegmentItem
 
 # High-frequency Vietnamese Threads/TikTok slang & abbreviations
 _VI_TEENCODE_MAP: dict[str, str] = {
+    "a": "anh",
+    "cs": "cuộc sống",
     "ko": "không",
     "k": "không",
     "kh": "không",
     "khum": "không",
+    "kp": "không phải",
+    "kn": "kinh nghiệm",
     "hong": "không",
     "hông": "không",
     "hok": "không",
@@ -24,9 +28,11 @@ _VI_TEENCODE_MAP: dict[str, str] = {
     "đk": "được",
     "nc": "nước",
     "nnay": "như này",
+    "nma": "nhưng mà",
     "ntn": "như thế nào",
     "trc": "trước",
     "bh": "bây giờ",
+    "g": "giờ",
     "h": "giờ",
     "mn": "mọi người",
     "mng": "mọi người",
@@ -59,18 +65,31 @@ _VI_TEENCODE_MAP: dict[str, str] = {
     "sp": "sản phẩm",
     "ny": "người yêu",
     "nyc": "người yêu cũ",
+    "nym": "người yêu mới",
     "gd": "gia đình",
     "gđ": "gia đình",
     "vn": "Việt Nam",
     "tq": "Trung Quốc",
     "ae": "anh em",
+    "gv": "giáo viên",
+    "gvcn": "giáo viên chủ nhiệm",
+    "c": "chị",
+    "e": "em",
     "ce": "chị em",
+    "bm": "bố mẹ",
+    "ck": "chồng",
+    "cv": "công việc",
+    "vk": "vợ",
+    "cty": "công ty",
+    "ctay": "chia tay",
+    "mqh": "mối quan hệ",
     "ib": "nhắn tin",
     "cmt": "bình luận",
     "rep": "trả lời",
     "acc": "tài khoản",
     "ad": "admin",
     "đhs": "chẳng hiểu sao",
+    "vde": "vấn đề",
     "vcl": "vãi chưởng",
     "vl": "vãi luôn",
     "đm": "đậu xanh",
@@ -93,6 +112,24 @@ _EMOTICON_RE = re.compile(r"[:=;8][\-^']?[)DdpP(\[\]/\\|3]+|\)+|=\)+|:\(+|<3+")
 _REPEAT_CHAR_RE = re.compile(r"([a-zA-Zà-ỹÀ-Ỹ])\1{2,}")
 _MULTISPACE_RE = re.compile(r"\s+")
 
+# Số + viết tắt (18t -> 18 tuổi, 5tr -> 5 triệu...) — thứ tự dài trước ngắn
+_NUM_SUFFIX_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*tr\b", re.IGNORECASE), r"\1 triệu"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*tỷ\b", re.IGNORECASE), r"\1 tỷ"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*ty\b", re.IGNORECASE), r"\1 tỷ"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*km\b", re.IGNORECASE), r"\1 ki lô mét"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*kg\b", re.IGNORECASE), r"\1 ki lô gam"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*cm\b", re.IGNORECASE), r"\1 xen ti mét"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*t\b", re.IGNORECASE), r"\1 tuổi"),
+)
+
+
+def _expand_number_suffix_abbrev(text: str) -> str:
+    out = text
+    for pattern, repl in _NUM_SUFFIX_RULES:
+        out = pattern.sub(repl, out)
+    return out
+
 
 def normalize_teencode_offline(text: str, *, allow_emotion_tags: bool = False) -> str:
     """Deterministic Vietnamese teencode expansion (~90% coverage without API keys)."""
@@ -106,6 +143,7 @@ def normalize_teencode_offline(text: str, *, allow_emotion_tags: bool = False) -
 
     # Collapse elongated endings like "điiiii" -> "đi"
     cleaned = _REPEAT_CHAR_RE.sub(r"\1", cleaned)
+    cleaned = _expand_number_suffix_abbrev(cleaned)
 
     # Replace whole tokens preserving punctuation
     def _replace_word(match: re.Match[str]) -> str:
@@ -180,7 +218,8 @@ def _call_gemini_batch(
         "Bạn là biên tập viên lời đọc TTS tiếng Việt chuyên nghiệp cho video đọc bình luận Threads.\n"
         "Nhiệm vụ:\n"
         "1. Bung toàn bộ từ viết tắt, teencode, tiếng lóng sang tiếng Việt chuẩn tự nhiên để đọc thành tiếng "
-        "(ví dụ: ko->không, đc->được, nc->nước, nnay->như này, pic cờ bôn->pickleball...).\n"
+        "(ví dụ: ko->không, đc->được, nc->nước, nnay->như này, 18t->18 tuổi, 5tr->5 triệu; giữ nguyên dạng 100k, 50k... "
+        "pic cờ bôn->pickleball...).\n"
         "2. Giữ nguyên giọng điệu đời thường của người viết, KHÔNG tóm tắt, KHÔNG bịa thêm ý.\n"
         "3. Nếu đoạn có đính kèm ảnh chụp màn hình đoạn chat/meme mà chữ bài viết ngắn, hãy nối thêm phần đọc ngắn gọn nội dung chữ quan trọng trong ảnh.\n"
         f"4. {emotion_rule}\n"

@@ -5,11 +5,13 @@ import logging
 import os
 import sys
 
+os.environ.setdefault("QT_OPENGL", "software")
+
 # Force consistent PyQt6 binding before importing fluent_blue
 os.environ.setdefault("FLUENT_BLUE_QT_BINDING", "PyQt6")
 
 from fluent_blue import ThemeManager
-from fluent_blue.compatibility.qt import QApplication
+from fluent_blue.compatibility.qt import QApplication, Qt
 
 from .assets_gen import ensure_sample_assets
 from .core.config import AppSettings
@@ -21,6 +23,7 @@ def main() -> int:
     ensure_sample_assets()
     settings = AppSettings.load()
 
+    QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseSoftwareOpenGL, True)
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("Threads Studio Pro")
     ThemeManager.set_theme(settings.theme if settings.theme in ("dark", "light", "high-contrast") else "dark")

@@ -10,6 +10,9 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+# Phải đặt trước khi load Qt — tránh crash 0xC0000005 trên driver NVIDIA cũ + Qt6.
+os.environ.setdefault("QT_OPENGL", "software")
+
 os.environ.setdefault("FLUENT_BLUE_QT_BINDING", "PyQt6")
 
 from threadstudio.app import main  # noqa: E402

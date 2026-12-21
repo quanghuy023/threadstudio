@@ -12,7 +12,6 @@ from fluent_blue.compatibility.qt import (
     QBrush,
     QColor,
     QImage,
-    QLinearGradient,
     QMouseEvent,
     QPainter,
     QPainterPath,
@@ -56,6 +55,8 @@ class InteractiveStageCanvas(ThemedMixin, QWidget):
             reposts=866,
         )
         self._card_cache: QImage | None = None
+        self._stage_bg_cache: QImage | None = None
+        self._stage_bg_key: tuple[int, int] | None = None
         self._selected_layer: str = "card"
         self._dragging_layer: str | None = None
         self._drag_offset = QPointF(0.0, 0.0)
@@ -72,6 +73,7 @@ class InteractiveStageCanvas(ThemedMixin, QWidget):
 
     def set_layout_config(self, cfg: LayoutConfig) -> None:
         self._layout_cfg = cfg
+        self._invalidate_stage_bg_cache()
         self._rebuild_card_image()
         self.update()
 
@@ -83,6 +85,28 @@ class InteractiveStageCanvas(ThemedMixin, QWidget):
     def refresh_card(self) -> None:
         self._rebuild_card_image()
         self.update()
+
+    def _invalidate_stage_bg_cache(self) -> None:
+        self._stage_bg_cache = None
+        self._stage_bg_key = None
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._invalidate_stage_bg_cache()
+
+    def _stage_background_image(self, w: int, h: int) -> QImage:
+        key = (max(1, w), max(1, h))
+        if self._stage_bg_cache is not None and self._stage_bg_key == key:
+            return self._stage_bg_cache
+        img = QImage(key[0], key[1], QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(QColor("#050507"))
+        painter = QPainter(img)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        self._draw_perspective_grid(painter, QRectF(0, 0, key[0], key[1]))
+        painter.end()
+        self._stage_bg_cache = img
+        self._stage_bg_key = key
+        return img
 
     def export_snapshot(self, out_png: str) -> None:
         stage_img = QImage(540, 960, QImage.Format.Format_ARGB32_Premultiplied)
@@ -153,9 +177,8 @@ class InteractiveStageCanvas(ThemedMixin, QWidget):
         painter.save()
         painter.setClipPath(clip)
 
-        # 1. 3D perspective wireframe background matching Video 1
-        painter.fillRect(stage, QColor("#050507"))
-        self._draw_perspective_grid(painter, stage)
+        sw, sh = max(1, int(stage.width())), max(1, int(stage.height()))
+        painter.drawImage(stage.topLeft(), self._stage_background_image(sw, sh))
 
         # 2. Secondary B-roll video placeholder
         if self._layout_cfg.sub_enabled:
@@ -163,10 +186,8 @@ class InteractiveStageCanvas(ThemedMixin, QWidget):
             sub_rad = (self._layout_cfg.sub_radius_px / 1080.0) * stage.width()
             sub_path = QPainterPath()
             sub_path.addRoundedRect(sub_r, sub_rad, sub_rad)
-            grad = QLinearGradient(sub_r.topLeft(), sub_r.bottomRight())
-            grad.setColorAt(0.0, QColor("#172554"))
-            grad.setColorAt(1.0, QColor("#1E1B4B"))
-            painter.fillPath(sub_path, QBrush(grad))
+            # Solid fill — QLinearGradient + fillPath có thể gây 0xC0000005 trên Qt6 + driver NVIDIA.
+            painter.fillPath(sub_path, QBrush(QColor("#1A2254")))
 
             painter.setFont(ThemeManager.font("caption"))
             painter.setPen(QColor("#E2E8F0"))
@@ -176,19 +197,8 @@ class InteractiveStageCanvas(ThemedMixin, QWidget):
                 "VIDEO PHỤ (MEME / ANIME)\nKéo thả · Lăn chuột đổi cỡ",
             )
 
-        # 3. Rendered Threads Card (smooth-scaled to exact physical target pixels for crisp text)
         if self._card_cache is not None:
-            card_r = self._card_rect_in_stage(stage)
-            dpr = max(1.0, self.devicePixelRatioF())
-            tw = max(1, int(round(card_r.width() * dpr)))
-            th = max(1, int(round(card_r.height() * dpr)))
-            sharp = self._card_cache.scaled(
-                tw,
-                th,
-                Qt.AspectRatioMode.IgnoreAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            painter.drawImage(card_r, sharp)
+            painter.drawImage(self._card_rect_in_stage(stage), self._card_cache)
 
         # 4. Interactive selection handles
         if draw_handles:

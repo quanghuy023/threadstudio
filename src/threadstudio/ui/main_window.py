@@ -761,9 +761,10 @@ class ThreadsStudioWindow(FluentWindow):
         self._canvas = InteractiveStageCanvas(self.settings.layout)
         self._stage_tabs.add_tab(self._canvas, "Bố Cục Kéo-Thả", icon="layout")
 
-        # Tab 2: Built-in VideoPlayer for watching rendered MP4s
-        self._video_player = VideoPlayer()
-        self._stage_tabs.add_tab(self._video_player, "Xem Thành Phẩm", icon="play")
+        # Tab 2: lazy VideoPlayer (QVideoWidget khởi tạo sớm dễ crash Qt6 + driver NVIDIA)
+        self._video_player: VideoPlayer | None = None
+        self._video_player_placeholder = QWidget()
+        self._stage_tabs.add_tab(self._video_player_placeholder, "Xem Thành Phẩm", icon="play")
         stage_panel.add(self._stage_tabs, 1)
 
         # Compact coordinate & style tabs below canvas (matching & upgrading Video 2)
@@ -830,6 +831,16 @@ class ThreadsStudioWindow(FluentWindow):
         btn_snap.clicked.connect(self._export_stage_snapshot)
         btn_reset_layout.clicked.connect(self._reset_layout_defaults)
         return stage_panel
+
+    def _ensure_video_player(self) -> VideoPlayer:
+        if self._video_player is not None:
+            return self._video_player
+        self._video_player = VideoPlayer()
+        idx = self._stage_tabs.indexOf(self._video_player_placeholder)
+        if idx >= 0:
+            self._stage_tabs.removeTab(idx)
+            self._stage_tabs.add_tab(self._video_player, "Xem Thành Phẩm", icon="play")
+        return self._video_player
 
     def _build_log_panel(self) -> QWidget:
         btn_clear_log = Button("Xoá nhật ký", size="small", variant="ghost", icon="eraser")
@@ -1094,7 +1105,7 @@ class ThreadsStudioWindow(FluentWindow):
     def _on_pipeline_job_finished(self, job_id: str, mp4_path: str) -> None:
         Toast.show(f"Xuất xong MP4 cho Job #{job_id}!", parent=self, variant="success")
         if Path(mp4_path).exists():
-            self._video_player.set_source(mp4_path)
+            self._ensure_video_player().set_source(mp4_path)
             self._stage_tabs.setCurrentIndex(1)
 
     def _update_badges_and_progress(self) -> None:
@@ -1139,9 +1150,10 @@ class ThreadsStudioWindow(FluentWindow):
         if not job:
             return
         if job.stage == JobStage.COMPLETED.value and job.output_mp4 and Path(job.output_mp4).exists():
-            self._video_player.set_source(job.output_mp4)
+            player = self._ensure_video_player()
+            player.set_source(job.output_mp4)
             self._stage_tabs.setCurrentIndex(1)
-            self._video_player.play()
+            player.play()
         elif job.segments:
             self._open_job_in_inspector(jid)
 
@@ -1164,9 +1176,10 @@ class ThreadsStudioWindow(FluentWindow):
         jid = self._selected_queue_job_id()
         job = self.pipeline.jobs.get(jid or "")
         if job and job.output_mp4 and Path(job.output_mp4).exists():
-            self._video_player.set_source(job.output_mp4)
+            player = self._ensure_video_player()
+            player.set_source(job.output_mp4)
             self._stage_tabs.setCurrentIndex(1)
-            self._video_player.play()
+            player.play()
         else:
             Toast.show("Job này chưa xuất file MP4.", parent=self, variant="warning")
 
