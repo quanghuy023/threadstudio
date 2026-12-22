@@ -105,6 +105,7 @@ _VI_TEENCODE_MAP: dict[str, str] = {
     "ns": "nói",
     "nv": "như vậy",
     "kb": "kết bạn",
+    "th": "thằng",
 }
 
 _URL_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
