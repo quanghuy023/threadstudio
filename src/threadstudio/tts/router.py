@@ -5,13 +5,21 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 import json
+import logging
 from pathlib import Path
 import random
 import subprocess
+import threading
+import time
 import urllib.request
 import wave
 
 from ..core.models import SegmentItem, VoiceAssignMode
+
+logger = logging.getLogger("threadstudio")
+
+# CapCut cloud TTS is rate-limited; cap parallel create/poll across worker threads.
+_CAPCUT_API_SLOTS = threading.Semaphore(2)
 
 
 @dataclass(frozen=True)
@@ -27,6 +35,25 @@ _EDGE_VOICES: list[VoiceOption] = [
     VoiceOption("edge:vi-VN-HoaiMyNeural", "edge", "vi-VN-HoaiMyNeural", "Hoài My — Nữ Miền Nam (Edge Free)", "Edge"),
     VoiceOption("edge:vi-VN-NamMinhNeural", "edge", "vi-VN-NamMinhNeural", "Nam Minh — Nam Miền Bắc (Edge Free)", "Edge"),
 ]
+
+def _edge_fallback_voice(capcut_or_display_hint: str) -> str:
+    """Pick a free Edge voice when CapCut is throttled or unavailable."""
+    hint = capcut_or_display_hint or ""
+    male_markers = ("Nam", "Đăng", "Minh", "Adam", "male", "BV075", "felipe", "Hải")
+    if any(k in hint for k in male_markers):
+        return "vi-VN-NamMinhNeural"
+    return "vi-VN-HoaiMyNeural"
+
+
+def _is_capcut_rate_limited(exc: BaseException) -> bool:
+    msg = str(exc).lower()
+    if "rate limit" in msg or "ret='3100'" in msg or 'ret="3100"' in msg:
+        return True
+    resp = getattr(exc, "response_data", None)
+    if isinstance(resp, dict) and str(resp.get("ret")) == "3100":
+        return True
+    return False
+
 
 _VIENEU_PRESETS: list[VoiceOption] = [
     VoiceOption("vieneu:Ngọc Huyền", "vieneu", "Ngọc Huyền", "Ngọc Huyền — Nữ Kể Chuyện (VieNeu)", "VieNeu"),
@@ -140,15 +167,37 @@ class TTSRouter:
             else:
                 self._synth_edge(clean_text, raw_voice, raw_tmp, speed=speed)
                 used_native_speed = True
-        except Exception:
-            # Resilient fallback to verified live CapCut streaming voices so clock-skew or offline models never fail a batch
-            fallback_cc = (
-                "BV075_streaming"
-                if any(k in raw_voice for k in ("Nam", "Đăng", "Minh", "Adam", "male"))
-                else "BV421_vivn_streaming"
-            )
-            self._synth_capcut(clean_text, fallback_cc, raw_tmp)
-            used_native_speed = False
+        except Exception as exc:
+            if provider == "capcut":
+                edge_name = _edge_fallback_voice(raw_voice)
+                logger.warning(
+                    "CapCut TTS thất bại (%s) — chuyển sang Edge %s để tránh rate limit.",
+                    exc,
+                    edge_name,
+                )
+                self._synth_edge(clean_text, edge_name, raw_tmp, speed=speed)
+                used_native_speed = True
+            elif provider == "edge":
+                # Clock-skew / offline Edge: fall back to verified live CapCut streaming voices.
+                fallback_cc = (
+                    "BV075_streaming"
+                    if any(k in raw_voice for k in ("Nam", "Minh", "male"))
+                    else "BV421_vivn_streaming"
+                )
+                logger.warning("Edge TTS thất bại (%s) — thử CapCut %s.", exc, fallback_cc)
+                self._synth_capcut(clean_text, fallback_cc, raw_tmp)
+                used_native_speed = False
+            else:
+                edge_name = _edge_fallback_voice(raw_voice)
+                logger.warning("VieNeu TTS thất bại (%s) — thử Edge %s.", exc, edge_name)
+                try:
+                    self._synth_edge(clean_text, edge_name, raw_tmp, speed=speed)
+                    used_native_speed = True
+                except Exception as edge_exc:
+                    fallback_cc = "BV421_vivn_streaming"
+                    logger.warning("Edge dự phòng cũng lỗi (%s) — thử CapCut %s.", edge_exc, fallback_cc)
+                    self._synth_capcut(clean_text, fallback_cc, raw_tmp)
+                    used_native_speed = False
 
         effective_speed = 1.0 if used_native_speed else speed
         _normalize_to_wav(raw_tmp, out_wav, speed=effective_speed)
@@ -201,13 +250,39 @@ class TTSRouter:
 
     def _synth_capcut(self, text: str, voice_type: str, dest: Path) -> None:
         from capcut_tts_api import CapCutClient
+        from capcut_tts_api.exceptions import CapCutError
 
         device_arg = self.capcut_device_json if self.capcut_device_json and Path(self.capcut_device_json).exists() else None
         client = CapCutClient(device=device_arg, timeout=45)
-        result = client.generate_speech(text, voice=voice_type, timeout=120)
-        client.download_tts_audio(result, str(dest))
-        if not dest.exists() or dest.stat().st_size < 100:
-            raise RuntimeError(f"CapCut TTS returned empty artifact for {voice_type}")
+        last_exc: BaseException | None = None
+        for attempt in range(5):
+            try:
+                with _CAPCUT_API_SLOTS:
+                    result = client.generate_speech(
+                        text,
+                        voice=voice_type,
+                        timeout=180,
+                        poll_interval=2.0,
+                    )
+                    client.download_tts_audio(result, str(dest))
+                if not dest.exists() or dest.stat().st_size < 100:
+                    raise RuntimeError(f"CapCut TTS returned empty artifact for {voice_type}")
+                return
+            except CapCutError as exc:
+                last_exc = exc
+                if _is_capcut_rate_limited(exc) and attempt < 4:
+                    wait = min(45.0, 4.0 * (2**attempt))
+                    logger.info(
+                        "CapCut rate limit (3100), chờ %.0fs rồi thử lại (%d/5)...",
+                        wait,
+                        attempt + 2,
+                    )
+                    time.sleep(wait)
+                    continue
+                raise
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError(f"CapCut TTS failed for {voice_type}")
 
     def _synth_edge(self, text: str, voice_name: str, dest: Path, *, speed: float = 1.20) -> None:
         import edge_tts

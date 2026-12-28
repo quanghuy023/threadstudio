@@ -76,6 +76,8 @@ _VI_TEENCODE_MAP: dict[str, str] = {
     "c": "chị",
     "e": "em",
     "ce": "chị em",
+    "ac": "anh chị",
+    "ae": "anh em",
     "bm": "bố mẹ",
     "ck": "chồng",
     "cv": "công việc",
@@ -106,6 +108,12 @@ _VI_TEENCODE_MAP: dict[str, str] = {
     "nv": "như vậy",
     "kb": "kết bạn",
     "th": "thằng",
+    "tp": "thành phố",
+    "cntt": "công nghệ thông tin",
+    "hnay": "hôm nay",
+    "mxh": "mạng xã hội",
+    "stress": "xì trét",
+    "mood" : "mút",
 }
 
 _URL_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)

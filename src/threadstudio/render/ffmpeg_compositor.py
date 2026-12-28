@@ -19,6 +19,7 @@ VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".gif"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"}
 
 
+
 def _ffmpeg_fontfile() -> str:
     for candidate in (
         Path(r"C:\Windows\Fonts\segoeui.ttf"),
