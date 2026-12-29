@@ -29,6 +29,7 @@ from fluent_blue.components.base import ThemedMixin
 
 from ...core.models import LayoutConfig, SegmentItem
 from ...render.card_renderer import render_threads_card_qimage
+from ...render.ffmpeg_compositor import resolve_author_sub_image
 
 Signal = getattr(QtCore, "pyqtSignal", None) or getattr(QtCore, "Signal")
 
@@ -55,6 +56,8 @@ class InteractiveStageCanvas(ThemedMixin, QWidget):
             reposts=866,
         )
         self._card_cache: QImage | None = None
+        self._author_sub_cache: QImage | None = None
+        self._author_sub_cache_key: str = ""
         self._stage_bg_cache: QImage | None = None
         self._stage_bg_key: tuple[int, int] | None = None
         self._selected_layer: str = "card"
@@ -80,6 +83,7 @@ class InteractiveStageCanvas(ThemedMixin, QWidget):
     def set_preview_segment(self, seg: SegmentItem) -> None:
         self._segment = seg
         self._rebuild_card_image()
+        self._rebuild_author_sub_image()
         self.update()
 
     def refresh_card(self) -> None:
@@ -116,6 +120,19 @@ class InteractiveStageCanvas(ThemedMixin, QWidget):
         self._paint_stage_contents(painter, QRectF(0, 0, 540, 960), draw_handles=False)
         painter.end()
         stage_img.save(out_png, "PNG")
+
+    def _rebuild_author_sub_image(self) -> None:
+        img_path = resolve_author_sub_image(self._segment)
+        key = str(img_path) if img_path else ""
+        if key == self._author_sub_cache_key:
+            return
+        self._author_sub_cache_key = key
+        self._author_sub_cache = None
+        if img_path is None:
+            return
+        loaded = QImage(str(img_path))
+        if not loaded.isNull():
+            self._author_sub_cache = loaded
 
     def _rebuild_card_image(self) -> None:
         self._card_cache = render_threads_card_qimage(self._segment, self._layout_cfg, base_width=920)
@@ -186,16 +203,28 @@ class InteractiveStageCanvas(ThemedMixin, QWidget):
             sub_rad = (self._layout_cfg.sub_radius_px / 1080.0) * stage.width()
             sub_path = QPainterPath()
             sub_path.addRoundedRect(sub_r, sub_rad, sub_rad)
-            # Solid fill — QLinearGradient + fillPath có thể gây 0xC0000005 trên Qt6 + driver NVIDIA.
-            painter.fillPath(sub_path, QBrush(QColor("#1A2254")))
-
-            painter.setFont(ThemeManager.font("caption"))
-            painter.setPen(QColor("#E2E8F0"))
-            painter.drawText(
-                sub_r.adjusted(8, 4, -8, -4),
-                int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap),
-                "VIDEO PHỤ (MEME / ANIME)\nKéo thả · Lăn chuột đổi cỡ",
-            )
+            if self._author_sub_cache is not None and not self._author_sub_cache.isNull():
+                painter.save()
+                painter.setClipPath(sub_path)
+                scaled = self._author_sub_cache.scaled(
+                    max(1, int(sub_r.width())),
+                    max(1, int(sub_r.height())),
+                    Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+                sx = (scaled.width() - sub_r.width()) / 2.0
+                sy = (scaled.height() - sub_r.height()) / 2.0
+                painter.drawImage(sub_r, scaled, QRectF(sx, sy, sub_r.width(), sub_r.height()))
+                painter.restore()
+            else:
+                painter.fillPath(sub_path, QBrush(QColor("#1A2254")))
+                painter.setFont(ThemeManager.font("caption"))
+                painter.setPen(QColor("#E2E8F0"))
+                painter.drawText(
+                    sub_r.adjusted(8, 4, -8, -4),
+                    int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap),
+                    "VIDEO PHỤ (MEME / ANIME)\nKéo thả · Lăn chuột đổi cỡ",
+                )
 
         if self._card_cache is not None:
             painter.drawImage(self._card_rect_in_stage(stage), self._card_cache)

@@ -21,21 +21,28 @@ def ensure_sample_assets(root: Path | None = None) -> Path:
     media_root = root or (project_root() / "assets" / "sample_media")
     bg_dir = media_root / "bg_grid"
     sub_dir = media_root / "sub_videos"
+    sub_funny_dir = sub_dir / "funny"
     bgm_dir = media_root / "bgm"
+    bgm_sad_dir = bgm_dir / "sad"
+    bgm_funny_dir = bgm_dir / "funny"
     sfx_dir = media_root / "sfx"
-    for d in (bg_dir, sub_dir, bgm_dir, sfx_dir):
+    sub_sad_dir = sub_dir / "sad"
+    for d in (bg_dir, sub_dir, sub_sad_dir, sub_funny_dir, bgm_dir, bgm_sad_dir, bgm_funny_dir, sfx_dir):
         d.mkdir(parents=True, exist_ok=True)
 
     bg_mp4 = bg_dir / "grid_tunnel_3d.mp4"
     if not any(bg_dir.glob("*.mp4")):
         _generate_3d_grid_tunnel_mp4(bg_mp4, width=720, height=1280, fps=24, seconds=4)
 
-    if not any(sub_dir.glob("*.mp4")):
-        _generate_broll_wave_mp4(sub_dir / "broll_neon_wave.mp4", width=640, height=360, fps=24, seconds=4)
-        _generate_broll_starfield_mp4(sub_dir / "broll_starfield.mp4", width=640, height=360, fps=24, seconds=4)
+    sub_has_media = any(sub_sad_dir.glob("*.*")) or any(sub_funny_dir.glob("*.*")) or any(sub_dir.glob("*.*"))
+    if not sub_has_media:
+        _generate_broll_wave_mp4(sub_funny_dir / "broll_neon_wave.mp4", width=640, height=360, fps=24, seconds=4)
+        _generate_broll_starfield_mp4(sub_funny_dir / "broll_starfield.mp4", width=640, height=360, fps=24, seconds=4)
 
-    if not any(bgm_dir.glob("*.*")):
-        _generate_warm_bgm_wav(bgm_dir / "lofi_story_warm.wav", duration_sec=16.0)
+    has_categorized = any(bgm_sad_dir.glob("*.*")) or any(bgm_funny_dir.glob("*.*"))
+    if not has_categorized and not any(bgm_dir.glob("*.*")):
+        _generate_warm_bgm_wav(bgm_sad_dir / "lofi_story_warm.wav", duration_sec=16.0)
+        _generate_warm_bgm_wav(bgm_funny_dir / "lofi_playful.wav", duration_sec=14.0)
 
     if not any(sfx_dir.glob("*.*")):
         _generate_pop_sfx_wav(sfx_dir / "card_pop.wav")

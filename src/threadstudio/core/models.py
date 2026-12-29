@@ -21,6 +21,14 @@ class VoiceAssignMode(str, Enum):
     SINGLE = "single"
 
 
+class BgmMood(str, Enum):
+    """Which BGM subfolder under ``media.bgm_dir`` to prefer when mixing audio."""
+
+    AUTO = "auto"
+    SAD = "sad"
+    FUNNY = "funny"
+
+
 class JobStage(str, Enum):
     QUEUED = "queued"
     SCRAPING = "scraping"
@@ -157,6 +165,9 @@ class SegmentItem:
     replies: int = 0
     reposts: int = 0
     enabled: bool = True
+    # Root post only: show post image in the sub-video box during this segment's timeline.
+    sub_use_post_image: bool = False
+    sub_image_path: str = ""  # empty = use scraped image_locals[0]
     voice_id: str = ""
     card_png_path: str = ""
     audio_wav_path: str = ""
@@ -192,6 +203,7 @@ class VideoJob:
     selected_voices: list[str] = field(default_factory=list)
     layout: LayoutConfig = field(default_factory=LayoutConfig)
     media: MediaConfig = field(default_factory=MediaConfig)
+    bgm_mood: str = BgmMood.AUTO.value
 
     # Runtime state
     stage: str = JobStage.QUEUED.value

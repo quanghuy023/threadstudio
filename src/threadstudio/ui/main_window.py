@@ -60,6 +60,7 @@ from fluent_blue.compatibility.qt import (
 
 from ..core.config import AppSettings
 from ..core.models import (
+    BgmMood,
     CommentMode,
     JobStage,
     LayoutConfig,
@@ -405,6 +406,18 @@ class ThreadsStudioWindow(FluentWindow):
         self._inspect_job_select = Select(options=[], placeholder="Chọn một Job trong hàng đợi…")
         job_pick_row.add(self._inspect_job_select, 1)
         header_panel.add(job_pick_row)
+
+        bgm_pick_row = Stack(direction="horizontal", spacing=3, align="center")
+        bgm_pick_row.add(Text("Tâm trạng video:", style="label", color="text-secondary"))
+        self._chk_bgm_sad = Checkbox("Buồn (sad)", checked=False)
+        self._chk_bgm_funny = Checkbox("Vui / Hài (funny)", checked=False)
+        bgm_pick_row.add(self._chk_bgm_sad)
+        bgm_pick_row.add(self._chk_bgm_funny)
+        bgm_pick_row.add_stretch(1)
+        bgm_pick_row.add(
+            Text("Áp dụng nhạc nền + video phụ · bỏ tick = ngẫu nhiên cả hai", style="caption", color="text-secondary"),
+        )
+        header_panel.add(bgm_pick_row)
         col.addWidget(header_panel)
 
         # Split left segment table vs right text & voice editor
@@ -444,6 +457,35 @@ class ThreadsStudioWindow(FluentWindow):
         self._btn_preview_seg_voice = Button("Nghe thử đoạn này", size="small", variant="outline", icon="volume")
         top_seg_flags.add(self._btn_preview_seg_voice)
         right_box.add(top_seg_flags)
+
+        self._root_sub_image_box = QWidget()
+        root_sub_col = QVBoxLayout(self._root_sub_image_box)
+        root_sub_col.setContentsMargins(0, 0, 0, 0)
+        root_sub_col.setSpacing(ThemeManager.spacing(2))
+        self._chk_root_sub_image = Checkbox(
+            "Dùng ảnh bài viết thay khung video phụ (chỉ lúc đọc đoạn tác giả)",
+            checked=False,
+        )
+        root_sub_col.addWidget(self._chk_root_sub_image)
+        self._root_sub_img_picker = FilePicker(
+            mode="open",
+            filter="Ảnh (*.png *.jpg *.jpeg *.webp *.gif *.bmp)",
+            placeholder="Ảnh cào từ Threads hoặc chọn file ảnh khác…",
+            button_text="Chọn ảnh",
+        )
+        root_sub_col.addWidget(
+            FormField(
+                "Ảnh minh họa trong khung video phụ",
+                self._root_sub_img_picker,
+            )
+        )
+        self._root_sub_image_hint = Text(
+            "Không bật hoặc không có ảnh → video phụ meme như bình thường.",
+            color="text-secondary",
+        )
+        root_sub_col.addWidget(self._root_sub_image_hint)
+        right_box.add(self._root_sub_image_box)
+        self._root_sub_image_box.setVisible(False)
 
         voice_opts = [(lbl, vid) for vid, lbl in self._voice_label_by_id.items()]
         self._seg_voice_select = Select(options=voice_opts, placeholder="Chọn giọng đọc riêng cho đoạn này…")
@@ -611,13 +653,23 @@ class ThreadsStudioWindow(FluentWindow):
 
         self._picker_sub = FilePicker(mode="directory", button_text="Chọn thư mục")
         self._picker_sub.set_paths([self.settings.media.sub_video_dir])
-        folders_panel.add(FormField("Thư mục Video Phụ (Tự cắt ghép ngẫu nhiên)", self._picker_sub))
+        folders_panel.add(
+            FormField(
+                "Thư mục Video Phụ (bên trong có thư mục con sad/ và funny/)",
+                self._picker_sub,
+            )
+        )
 
         folders_panel.add(Divider())
 
         self._picker_bgm = FilePicker(mode="directory", button_text="Chọn thư mục")
         self._picker_bgm.set_paths([self.settings.media.bgm_dir])
-        folders_panel.add(FormField("Thư mục Nhạc Nền (Kể chuyện / Hài hước)", self._picker_bgm))
+        folders_panel.add(
+            FormField(
+                "Thư mục Nhạc Nền (bên trong có thư mục con sad/ và funny/)",
+                self._picker_bgm,
+            )
+        )
 
         bgm_mix_row = Stack(direction="horizontal", spacing=3, align="center")
         self._chk_bgm = Checkbox("Bật Nhạc Nền", checked=self.settings.media.bgm_enabled)
@@ -881,9 +933,14 @@ class ThreadsStudioWindow(FluentWindow):
 
         # Inspector signals
         self._current_seg_idx = 0
+        self._syncing_bgm_mood = False
         self._inspect_job_select.value_changed.connect(self._load_job_into_inspector)
+        self._chk_bgm_sad.toggled.connect(self._on_bgm_sad_toggled)
+        self._chk_bgm_funny.toggled.connect(self._on_bgm_funny_toggled)
         self._seg_table.selection_changed.connect(self._on_inspector_table_selected)
         self._chk_seg_enabled.toggled.connect(self._on_segment_fields_edited)
+        self._chk_root_sub_image.toggled.connect(self._on_root_sub_image_fields_changed)
+        self._root_sub_img_picker.file_selected.connect(self._on_root_sub_image_fields_changed)
         self._seg_voice_select.value_changed.connect(self._on_segment_fields_edited)
         self._seg_spoken_area.text_changed.connect(self._on_segment_fields_edited)
         self._seg_raw_area.text_changed.connect(self._on_segment_fields_edited)
@@ -1214,7 +1271,45 @@ class ThreadsStudioWindow(FluentWindow):
         if not job:
             return
         self._current_inspect_job_id = jid
+        self._sync_bgm_mood_ui(job)
         self._populate_inspector_segments(job)
+
+    def _sync_bgm_mood_ui(self, job: VideoJob) -> None:
+        self._syncing_bgm_mood = True
+        try:
+            self._chk_bgm_sad.setChecked(job.bgm_mood == BgmMood.SAD.value)
+            self._chk_bgm_funny.setChecked(job.bgm_mood == BgmMood.FUNNY.value)
+        finally:
+            self._syncing_bgm_mood = False
+
+    def _apply_bgm_mood_from_ui(self) -> None:
+        job = self.pipeline.jobs.get(self._current_inspect_job_id or "")
+        if not job:
+            return
+        if self._chk_bgm_sad.isChecked():
+            job.bgm_mood = BgmMood.SAD.value
+        elif self._chk_bgm_funny.isChecked():
+            job.bgm_mood = BgmMood.FUNNY.value
+        else:
+            job.bgm_mood = BgmMood.AUTO.value
+
+    def _on_bgm_sad_toggled(self, checked: bool) -> None:
+        if self._syncing_bgm_mood:
+            return
+        if checked:
+            self._syncing_bgm_mood = True
+            self._chk_bgm_funny.setChecked(False)
+            self._syncing_bgm_mood = False
+        self._apply_bgm_mood_from_ui()
+
+    def _on_bgm_funny_toggled(self, checked: bool) -> None:
+        if self._syncing_bgm_mood:
+            return
+        if checked:
+            self._syncing_bgm_mood = True
+            self._chk_bgm_sad.setChecked(False)
+            self._syncing_bgm_mood = False
+        self._apply_bgm_mood_from_ui()
 
     def _populate_inspector_segments(self, job: VideoJob, select_idx: int = 0) -> None:
         rows = []
@@ -1254,6 +1349,17 @@ class ThreadsStudioWindow(FluentWindow):
                 self._seg_voice_select.set_value(seg.voice_id)
             self._seg_spoken_area.set_text(seg.spoken_text)
             self._seg_raw_area.set_text(seg.raw_text)
+            self._root_sub_image_box.setVisible(seg.is_root_post)
+            if seg.is_root_post:
+                self._chk_root_sub_image.setChecked(seg.sub_use_post_image)
+                img_path = seg.sub_image_path
+                if not img_path and seg.image_locals:
+                    img_path = seg.image_locals[0]
+                if img_path:
+                    self._root_sub_img_picker.set_paths([img_path])
+                else:
+                    self._root_sub_img_picker.set_paths([])
+                self._root_sub_img_picker.setEnabled(seg.sub_use_post_image)
         finally:
             self._syncing_segment_editor = False
 
@@ -1273,6 +1379,21 @@ class ThreadsStudioWindow(FluentWindow):
             seg.voice_id = str(self._seg_voice_select.value())
         seg.spoken_text = self._seg_spoken_area.text()
         seg.raw_text = self._seg_raw_area.text()
+        self._canvas.set_preview_segment(seg)
+
+    def _on_root_sub_image_fields_changed(self, *_args) -> None:
+        if self._syncing_segment_editor:
+            return
+        job = self.pipeline.jobs.get(self._current_inspect_job_id or "")
+        row = self._current_seg_idx
+        if not job or not (0 <= row < len(job.segments)):
+            return
+        seg = job.segments[row]
+        if not seg.is_root_post:
+            return
+        seg.sub_use_post_image = self._chk_root_sub_image.isChecked()
+        seg.sub_image_path = self._root_sub_img_picker.path().strip()
+        self._root_sub_img_picker.setEnabled(seg.sub_use_post_image)
         self._canvas.set_preview_segment(seg)
 
     def _move_current_segment(self, delta: int) -> None:

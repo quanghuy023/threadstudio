@@ -11,12 +11,45 @@ import wave
 
 import numpy as np
 
-from ..core.models import LayoutConfig, MediaConfig, SegmentItem, VideoJob
+from ..core.models import BgmMood, LayoutConfig, MediaConfig, SegmentItem, VideoJob
 
 CANVAS_W = 1080
 CANVAS_H = 1920
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".gif"}
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"}
+
+
+def resolve_author_sub_image(seg: SegmentItem | None) -> Path | None:
+    """Image to paint in the sub-video box during the root author's segment only."""
+    if seg is None or not seg.is_root_post or not seg.sub_use_post_image:
+        return None
+    override = (seg.sub_image_path or "").strip()
+    if override:
+        p = Path(override)
+        if p.is_file() and p.suffix.lower() in IMAGE_EXTS:
+            return p
+    for raw in seg.image_locals:
+        p = Path(raw)
+        if p.is_file() and p.suffix.lower() in IMAGE_EXTS:
+            return p
+    return None
+
+
+def _sub_video_scale_expr(layout: LayoutConfig) -> tuple[int, int, str]:
+    target_w = max(64, int(round(CANVAS_W * layout.sub_w_pct / 100.0)) & ~1)
+    target_h = max(64, int(round(CANVAS_H * layout.sub_h_pct / 100.0)) & ~1)
+    if layout.sub_fit == "contain":
+        scale_expr = (
+            f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,"
+            f"pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2:black"
+        )
+    else:
+        scale_expr = (
+            f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
+            f"crop={target_w}:{target_h}"
+        )
+    return target_w, target_h, scale_expr
 
 
 
@@ -103,6 +136,34 @@ def list_media_files(folder: str, exts: set[str]) -> list[Path]:
     return sorted([f for f in p.iterdir() if f.is_file() and f.suffix.lower() in exts])
 
 
+def list_mood_media_files(base_dir: str, mood: str, exts: set[str]) -> list[Path]:
+    """Pick media from ``base_dir`` with optional ``sad/`` and ``funny/`` subfolders."""
+    root = Path(base_dir) if base_dir else None
+    if root is None or not root.is_dir():
+        return []
+
+    sad_dir = root / BgmMood.SAD.value
+    funny_dir = root / BgmMood.FUNNY.value
+    sad_files = list_media_files(str(sad_dir), exts) if sad_dir.is_dir() else []
+    funny_files = list_media_files(str(funny_dir), exts) if funny_dir.is_dir() else []
+    flat_root = list_media_files(str(root), exts)
+
+    if mood == BgmMood.SAD.value:
+        return sad_files or flat_root
+    if mood == BgmMood.FUNNY.value:
+        return funny_files or flat_root
+    merged = sad_files + funny_files
+    return merged if merged else flat_root
+
+
+def list_bgm_files(media: MediaConfig, mood: str = BgmMood.AUTO.value) -> list[Path]:
+    return list_mood_media_files(media.bgm_dir, mood, AUDIO_EXTS)
+
+
+def list_sub_video_files(media: MediaConfig, mood: str = BgmMood.AUTO.value) -> list[Path]:
+    return list_mood_media_files(media.sub_video_dir, mood, VIDEO_EXTS)
+
+
 def compose_final_video(
     job: VideoJob,
     out_dir: Path,
@@ -126,6 +187,7 @@ def compose_final_video(
         narration_wav=narration_wav,
         segments=segments,
         media=job.media,
+        bgm_mood=job.bgm_mood,
         total_dur=total_dur,
         out_wav=master_audio_wav,
     )
@@ -140,7 +202,7 @@ def compose_final_video(
     sub_reel_mp4: Path | None = None
     picked_subs: list[str] = []
     if job.layout.sub_enabled:
-        sub_candidates = list_media_files(job.media.sub_video_dir, VIDEO_EXTS)
+        sub_candidates = list_sub_video_files(job.media, job.bgm_mood)
         if sub_candidates:
             sub_reel_mp4, picked_subs = _build_sub_video_reel(
                 sub_candidates,
@@ -156,6 +218,12 @@ def compose_final_video(
                 "background": str(bg_video),
                 "sub_videos": picked_subs,
                 "bgm": selected_bgm,
+                "bgm_mood": job.bgm_mood,
+                "author_sub_image": (
+                    str(img)
+                    if (img := resolve_author_sub_image(next((s for s in segments if s.is_root_post), None)))
+                    else ""
+                ),
                 "sfx": selected_sfx,
             },
             ensure_ascii=False,
@@ -225,12 +293,13 @@ def _mix_master_audio(
     narration_wav: Path,
     segments: list[SegmentItem],
     media: MediaConfig,
+    bgm_mood: str = BgmMood.AUTO.value,
     total_dur: float,
     out_wav: Path,
 ) -> tuple[str, list[str]]:
     """Mix narration (100%) + looped BGM (bgm_volume_pct) + transition SFX (sfx_volume_pct)."""
     out_wav.parent.mkdir(parents=True, exist_ok=True)
-    bgm_files = list_media_files(media.bgm_dir, AUDIO_EXTS) if media.bgm_enabled else []
+    bgm_files = list_bgm_files(media, bgm_mood) if media.bgm_enabled else []
     sfx_files = list_media_files(media.sfx_dir, AUDIO_EXTS) if media.sfx_enabled else []
 
     chosen_bgm = str(random.choice(bgm_files)) if bgm_files else ""
@@ -293,8 +362,7 @@ def _build_sub_video_reel(
 ) -> tuple[Path, list[str]]:
     """Stitch random muted B-roll clips scaled/cropped to exact sub-video box dimensions."""
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    target_w = max(64, int(round(CANVAS_W * layout.sub_w_pct / 100.0)) & ~1)
-    target_h = max(64, int(round(CANVAS_H * layout.sub_h_pct / 100.0)) & ~1)
+    _, _, scale_expr = _sub_video_scale_expr(layout)
 
     picked: list[Path] = []
     acc = 0.0
@@ -313,16 +381,6 @@ def _build_sub_video_reel(
 
     for i, clip in enumerate(picked):
         inputs += ["-i", str(clip)]
-        if layout.sub_fit == "contain":
-            scale_expr = (
-                f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,"
-                f"pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2:black"
-            )
-        else:
-            scale_expr = (
-                f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
-                f"crop={target_w}:{target_h}"
-            )
         norm_chains.append(f"[{i}:v]fps=24,{scale_expr},setsar=1,format=yuv420p[sv{i}]")
         concat_ins.append(f"[sv{i}]")
 
@@ -365,6 +423,16 @@ def _run_ffmpeg_compositor(
         sub_idx = next_idx
         next_idx += 1
 
+    root_seg = next((s for s in segments if s.is_root_post), None)
+    author_img_path = resolve_author_sub_image(root_seg) if root_seg else None
+    author_img_idx: int | None = None
+    author_window: tuple[float, float] | None = None
+    if author_img_path is not None and root_seg is not None:
+        inputs += ["-loop", "1", "-t", f"{total_dur:.3f}", "-i", str(author_img_path)]
+        author_img_idx = next_idx
+        next_idx += 1
+        author_window = (root_seg.start_sec, root_seg.end_sec)
+
     card_indices: list[tuple[int, SegmentItem]] = []
     for seg in segments:
         inputs += ["-loop", "1", "-t", f"{total_dur:.3f}", "-i", str(seg.card_png_path)]
@@ -377,14 +445,30 @@ def _run_ffmpeg_compositor(
     ]
     curr_v = "bg"
 
-    # Overlay secondary B-roll video
+    sub_cx = CANVAS_W * (layout.sub_x_pct / 100.0)
+    sub_cy = CANVAS_H * (layout.sub_y_pct / 100.0)
+    _, _, sub_scale = _sub_video_scale_expr(layout)
+
+    # Overlay secondary B-roll video (hidden during root author image window if replacing)
     if sub_idx is not None:
-        sub_cx = CANVAS_W * (layout.sub_x_pct / 100.0)
-        sub_cy = CANVAS_H * (layout.sub_y_pct / 100.0)
+        sub_enable = "1"
+        if author_window is not None:
+            t0, t1 = author_window
+            sub_enable = f"not(between(t,{t0:.3f},{t1:.3f}))"
         chains.append(
-            f"[{curr_v}][{sub_idx}:v]overlay=x={sub_cx:.1f}-w/2:y={sub_cy:.1f}-h/2:shortest=1[v_with_sub]"
+            f"[{curr_v}][{sub_idx}:v]overlay=x={sub_cx:.1f}-w/2:y={sub_cy:.1f}-h/2:"
+            f"shortest=1:eof_action=pass:enable='{sub_enable}'[v_with_sub]"
         )
         curr_v = "v_with_sub"
+
+    if author_img_idx is not None and author_window is not None:
+        t0, t1 = author_window
+        chains.append(f"[{author_img_idx}:v]fps=24,{sub_scale},setsar=1,format=yuv420p[author_sub]")
+        chains.append(
+            f"[{curr_v}][author_sub]overlay=x={sub_cx:.1f}-w/2:y={sub_cy:.1f}-h/2:"
+            f"eof_action=pass:enable='between(t,{t0:.3f},{t1:.3f})'[v_with_author_sub]"
+        )
+        curr_v = "v_with_author_sub"
 
     # Overlay each Threads comment card on its exact [start_sec, end_sec] window
     target_card_w = max(240, min(CANVAS_W - 24, int(round(880 * (layout.card_scale_pct / 100.0)))))
