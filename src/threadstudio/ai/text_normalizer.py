@@ -114,6 +114,7 @@ _VI_TEENCODE_MAP: dict[str, str] = {
     "mxh": "mạng xã hội",
     "stress": "xì trét",
     "mood" : "mút",
+    "it": "ai ti"
 }
 
 _URL_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
