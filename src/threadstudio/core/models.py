@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
+import shutil
 from typing import Any
 import uuid
 
@@ -215,13 +216,24 @@ class VideoJob:
     total_duration_sec: float = 0.0
     segments: list[SegmentItem] = field(default_factory=list)
 
-    def ensure_output_dir(self, base_output: Path) -> Path:
+    def ensure_output_dir(self, base_output: Path, mood: str = BgmMood.AUTO.value) -> Path:
+        bucket = mood if mood in (BgmMood.SAD.value, BgmMood.FUNNY.value) else BgmMood.AUTO.value
+        mood_root = base_output / bucket
+        mood_root.mkdir(parents=True, exist_ok=True)
+
         if self.output_dir:
             out = Path(self.output_dir)
+            desired = mood_root / out.name
+            if out.exists() and out.parent.resolve() != mood_root.resolve():
+                if not desired.exists():
+                    shutil.move(str(out), str(desired))
+                out = desired
+                self.output_dir = str(out)
         else:
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-            out = base_output / f"threads-{stamp}-{self.job_id}"
+            out = mood_root / f"threads-{stamp}-{self.job_id}"
             self.output_dir = str(out)
+
         for sub in ("audio", "cards", "styled-cards", "clips", "video-phu", "media-cache"):
             (out / sub).mkdir(parents=True, exist_ok=True)
         return out

@@ -114,7 +114,7 @@ class BatchPipelineManager(QObject):
             return
 
         try:
-            out_dir = job.ensure_output_dir(self.settings.resolved_output_root())
+            out_dir = job.ensure_output_dir(self.settings.resolved_output_root(), job.bgm_mood)
 
             # Stage 1: Scrape or parse manual script
             with self._scrape_sem:
@@ -201,7 +201,7 @@ class BatchPipelineManager(QObject):
             return
 
         try:
-            out_dir = job.ensure_output_dir(self.settings.resolved_output_root())
+            out_dir = job.ensure_output_dir(self.settings.resolved_output_root(), job.bgm_mood)
             (out_dir / "content-reviewed.json").write_text(
                 json.dumps([s.to_dict() for s in job.segments], ensure_ascii=False, indent=2),
                 encoding="utf-8",

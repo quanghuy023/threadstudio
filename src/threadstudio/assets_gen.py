@@ -20,6 +20,8 @@ def ensure_sample_assets(root: Path | None = None) -> Path:
     """Ensure sample background grid video, sub-videos, BGM, and SFX exist."""
     media_root = root or (project_root() / "assets" / "sample_media")
     bg_dir = media_root / "bg_grid"
+    bg_sad_dir = bg_dir / "sad"
+    bg_funny_dir = bg_dir / "funny"
     sub_dir = media_root / "sub_videos"
     sub_funny_dir = sub_dir / "funny"
     bgm_dir = media_root / "bgm"
@@ -27,12 +29,33 @@ def ensure_sample_assets(root: Path | None = None) -> Path:
     bgm_funny_dir = bgm_dir / "funny"
     sfx_dir = media_root / "sfx"
     sub_sad_dir = sub_dir / "sad"
-    for d in (bg_dir, sub_dir, sub_sad_dir, sub_funny_dir, bgm_dir, bgm_sad_dir, bgm_funny_dir, sfx_dir):
+    for d in (
+        bg_dir,
+        bg_sad_dir,
+        bg_funny_dir,
+        sub_dir,
+        sub_sad_dir,
+        sub_funny_dir,
+        bgm_dir,
+        bgm_sad_dir,
+        bgm_funny_dir,
+        sfx_dir,
+    ):
         d.mkdir(parents=True, exist_ok=True)
 
-    bg_mp4 = bg_dir / "grid_tunnel_3d.mp4"
-    if not any(bg_dir.glob("*.mp4")):
-        _generate_3d_grid_tunnel_mp4(bg_mp4, width=720, height=1280, fps=24, seconds=4)
+    bg_has_media = (
+        any(bg_sad_dir.glob("*.*"))
+        or any(bg_funny_dir.glob("*.*"))
+        or any(bg_dir.glob("*.mp4"))
+    )
+    if not bg_has_media:
+        _generate_3d_grid_tunnel_mp4(
+            bg_funny_dir / "grid_tunnel_3d.mp4",
+            width=720,
+            height=1280,
+            fps=24,
+            seconds=4,
+        )
 
     sub_has_media = any(sub_sad_dir.glob("*.*")) or any(sub_funny_dir.glob("*.*")) or any(sub_dir.glob("*.*"))
     if not sub_has_media:

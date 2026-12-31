@@ -415,7 +415,11 @@ class ThreadsStudioWindow(FluentWindow):
         bgm_pick_row.add(self._chk_bgm_funny)
         bgm_pick_row.add_stretch(1)
         bgm_pick_row.add(
-            Text("Áp dụng nhạc nền + video phụ · bỏ tick = ngẫu nhiên cả hai", style="caption", color="text-secondary"),
+            Text(
+                "Nền 9:16 + nhạc + video phụ · bỏ tick = ngẫu nhiên sad/funny",
+                style="caption",
+                color="text-secondary",
+            ),
         )
         header_panel.add(bgm_pick_row)
         col.addWidget(header_panel)
@@ -643,7 +647,12 @@ class ThreadsStudioWindow(FluentWindow):
 
         self._picker_bg = FilePicker(mode="directory", button_text="Chọn thư mục")
         self._picker_bg.set_paths([self.settings.media.bg_video_dir])
-        folders_panel.add(FormField("Thư mục Video Nền 9:16 (Ví dụ: nền lưới 3D ô vuông)", self._picker_bg))
+        folders_panel.add(
+            FormField(
+                "Thư mục Video Nền 9:16 (bên trong có thư mục con sad/ và funny/)",
+                self._picker_bg,
+            )
+        )
 
         self._chk_sub_video = Checkbox(
             "Bật Video Phụ (Meme / Anime / Gameplay tắt tiếng gốc)",
@@ -785,7 +794,12 @@ class ThreadsStudioWindow(FluentWindow):
 
         self._picker_out_root = FilePicker(mode="directory", button_text="Đổi thư mục")
         self._picker_out_root.set_paths([str(self.settings.resolved_output_root())])
-        perf_panel.add(FormField("Thư mục lưu Video xuất ra", self._picker_out_root))
+        perf_panel.add(
+            FormField(
+                "Thư mục lưu Video xuất ra (bên trong tự chia sad/ · funny/ · auto/)",
+                self._picker_out_root,
+            )
+        )
 
         self._btn_save_settings = Button("Lưu Toàn Bộ Cài Đặt", variant="primary", icon="save")
         perf_panel.add(self._btn_save_settings)

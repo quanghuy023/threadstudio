@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .models import CommentMode, LayoutConfig, MediaConfig, PresetProfile, VoiceAssignMode
+from .models import BgmMood, CommentMode, LayoutConfig, MediaConfig, PresetProfile, VoiceAssignMode
 
 
 def project_root() -> Path:
@@ -53,7 +53,17 @@ class AppSettings:
     def resolved_output_root(self) -> Path:
         p = Path(self.output_root) if self.output_root else (project_root() / "output")
         p.mkdir(parents=True, exist_ok=True)
+        for bucket in (BgmMood.SAD.value, BgmMood.FUNNY.value, BgmMood.AUTO.value):
+            (p / bucket).mkdir(parents=True, exist_ok=True)
         return p
+
+    def output_bucket_dir(self, mood: str) -> Path:
+        """``output/sad``, ``output/funny``, or ``output/auto`` (when mood not set)."""
+        root = self.resolved_output_root()
+        bucket = mood if mood in (BgmMood.SAD.value, BgmMood.FUNNY.value) else BgmMood.AUTO.value
+        dest = root / bucket
+        dest.mkdir(parents=True, exist_ok=True)
+        return dest
 
     def user_data_dir(self) -> Path:
         p = project_root() / "user_data"

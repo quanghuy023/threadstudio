@@ -164,6 +164,10 @@ def list_sub_video_files(media: MediaConfig, mood: str = BgmMood.AUTO.value) -> 
     return list_mood_media_files(media.sub_video_dir, mood, VIDEO_EXTS)
 
 
+def list_bg_video_files(media: MediaConfig, mood: str = BgmMood.AUTO.value) -> list[Path]:
+    return list_mood_media_files(media.bg_video_dir, mood, VIDEO_EXTS)
+
+
 def compose_final_video(
     job: VideoJob,
     out_dir: Path,
@@ -193,9 +197,12 @@ def compose_final_video(
     )
 
     # 2. Pick background video
-    bg_candidates = list_media_files(job.media.bg_video_dir, VIDEO_EXTS)
+    bg_candidates = list_bg_video_files(job.media, job.bgm_mood)
     if not bg_candidates:
-        raise RuntimeError(f"Không tìm thấy video nền (.mp4) trong thư mục: {job.media.bg_video_dir}")
+        raise RuntimeError(
+            f"Không tìm thấy video nền trong {job.media.bg_video_dir} "
+            f"(thử thư mục sad/ hoặc funny/ theo tâm trạng đã chọn)."
+        )
     bg_video = random.choice(bg_candidates)
 
     # 3. Prepare concatenated muted B-roll stream if `sub_enabled`
